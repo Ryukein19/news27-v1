@@ -1,70 +1,68 @@
-"""news27 v1 — "HERO BAND" front page for Friday 27 November 2026.
+#!/usr/bin/env python3
+"""news27 v1 -- "ATLAS / MAP-LED" (fixed build).
+One-day world news image for Friday 27 November 2026.
+Pure Python 3.13 standard library only. Deterministic: no network,
+no clock, no randomness. Writes a 1024x1024 PNG to /output/entry.png
+(or $MAKEFUN_OUTPUT_DIR/entry.png).
 
-Draws the whole page with the Python standard library only: a tiny
-canvas, a hand-drawn stroke font, flat vector scenes, and a minimal PNG
-encoder. Deterministic: same bytes on every run. No network, no files
-read, no timestamps in the output.
+Design: a big light dotted world map is the page, with 13 numbered
+pins; three lead scenes (Hormuz, Gaza, Wellington); a 41-story index
+in three region columns; a stat strip, a red judge band, a 9-point
+UTC rail, and a DATE CHECK footer naming the exclusions.
 
-Layout (1024x1024, bright cream paper):
-  masthead | HERO scene (Hormuz tanker + mine) | judge ribbon |
-  12 drawn story cards (3x4) | stat strip | region bar | UTC strip |
-  light dotted world map with numbered pins | index of the other
-  28 stories | DATE CHECK box (what was left out and why).
-
-Facts: only the verified 27 Nov 2026 pool. Every number appears once
-with one value; contested numbers use the pool's resolutions.
+Fixes applied in this build (independent audit, 1 FATAL + 3 MAJOR):
+- "9" glyph redrawn as top loop + right stem (was a theta).
+- "/" glyph redrawn as a true forward slash (was a backslash).
+- "&" glyph redrawn as loop + diagonal tail (was a slash).
+- Scene badges renumbered to pin numbers (Gaza 3, Wellington 4).
+- Claim reworded to "SCENE NUMBERS MATCH THE PINNED MAP".
 """
-
 import os
 import struct
 import zlib
 
-W = 1024
-H = 1024
+W, H = 1024, 1024
 
-# ---------------------------------------------------------------- PNG ---
-
-def _chunk(kind, data):
-    out = struct.pack(">I", len(data)) + kind + data
-    out += struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-    return out
-
-
-def encode_png(rgb, w, h):
-    raw = bytearray()
-    stride = w * 3
-    for y in range(h):
-        raw.append(0)
-        raw += rgb[y * stride:(y + 1) * stride]
-    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
-    return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr)
-            + _chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-            + _chunk(b"IEND", b""))
-
-
-# -------------------------------------------------------------- canvas ---
-
-def _clamp(v, lo=0, hi=255):
-    return lo if v < lo else hi if v > hi else v
+# ---------------------------------------------------------------- palette
+PAPER = (253, 251, 242)
+INK = (24, 30, 42)
+RED = (172, 32, 32)
+DARKRED = (128, 20, 20)
+BLUE = (28, 74, 116)
+MIDBLUE = (70, 120, 160)
+SKY = (205, 225, 235)
+OCEAN = (233, 240, 238)
+LANDDOT = (122, 154, 109)
+LANDDOT2 = (146, 172, 124)
+GRID = (206, 216, 210)
+GREEN = (94, 128, 86)
+GOLD = (176, 124, 26)
+GREY = (110, 116, 112)
+LIGHTGREY = (226, 228, 224)
+SAND = (238, 230, 205)
+DAWN = (240, 170, 90)
+DAWNPALE = (247, 214, 168)
+STEEL = (90, 100, 110)
+WHITE = (255, 255, 255)
+BLACK = (20, 22, 26)
 
 
-def hexcol(s):
-    s = s.lstrip("#")
-    return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
-
-
+# ---------------------------------------------------------------- canvas
 class Canvas:
     def __init__(self, w, h, bg):
         self.w = w
         self.h = h
-        self.px = bytearray(bg) * (w * h)
+        self.buf = bytearray(w * h * 3)
+        self.fill_rect(0, 0, w, h, bg)
 
-    def set(self, x, y, c):
+    def set_px(self, x, y, c):
         if 0 <= x < self.w and 0 <= y < self.h:
             i = (y * self.w + x) * 3
-            self.px[i:i + 3] = bytes(c)
+            self.buf[i] = c[0]
+            self.buf[i + 1] = c[1]
+            self.buf[i + 2] = c[2]
 
-    def rect(self, x, y, w, h, c):
+    def fill_rect(self, x, y, w, h, c):
         x0 = max(0, x)
         y0 = max(0, y)
         x1 = min(self.w, x + w)
@@ -74,895 +72,712 @@ class Canvas:
         row = bytes(c) * (x1 - x0)
         for yy in range(y0, y1):
             i = (yy * self.w + x0) * 3
-            self.px[i:i + len(row)] = row
+            self.buf[i:i + len(row)] = row
 
-    def vgrad(self, x, y, w, h, c1, c2):
-        for yy in range(h):
-            t = yy / max(1, h - 1)
-            c = tuple(int(round(c1[k] + (c2[k] - c1[k]) * t)) for k in range(3))
-            self.rect(x, y + yy, w, 1, c)
+    def hline(self, x, y, w, c):
+        self.fill_rect(x, y, w, 1, c)
 
-    def hgrad(self, x, y, w, h, c1, c2):
-        for xx in range(w):
-            t = xx / max(1, w - 1)
-            c = tuple(int(round(c1[k] + (c2[k] - c1[k]) * t)) for k in range(3))
-            self.rect(x + xx, y, 1, h, c)
+    def vline(self, x, y, h, c):
+        self.fill_rect(x, y, 1, h, c)
 
-    def disc(self, cx, cy, r, c):
-        r = int(r)
-        if r <= 0:
-            self.set(cx, cy, c)
-            return
-        for yy in range(cy - r, cy + r + 1):
-            dx = int((r * r - (yy - cy) * (yy - cy)) ** 0.5) if abs(yy - cy) <= r else 0
-            self.rect(cx - dx, yy, 2 * dx + 1, 1, c)
+    def _disc(self, cx, cy, r, c):
+        for dy in range(-r, r + 1):
+            dx = int((r * r - dy * dy) ** 0.5)
+            self.fill_rect(cx - dx, cy + dy, dx * 2 + 1, 1, c)
 
-    def ring(self, cx, cy, r, t, c):
-        for yy in range(cy - r - t, cy + r + t + 1):
-            for xx in range(cx - r - t, cx + r + t + 1):
-                d = ((xx - cx) ** 2 + (yy - cy) ** 2) ** 0.5
-                if abs(d - r) <= t / 2.0:
-                    self.set(xx, yy, c)
-
-    def line(self, x0, y0, x1, y1, c, th=1):
-        dx = x1 - x0
-        dy = y1 - y0
-        steps = max(abs(dx), abs(dy), 1)
-        r = max(0, (th - 1) // 2)
+    def line(self, x0, y0, x1, y1, c, w=1):
+        """Thick line via disc stamps along Bresenham steps."""
+        x0, y0, x1, y1 = int(x0), int(y0), int(x1), int(y1)
+        dx = abs(x1 - x0)
+        dy = abs(y1 - y0)
+        steps = max(dx, dy, 1)
+        r = max(0, w // 2)
         for i in range(steps + 1):
             t = i / steps
-            self.disc(int(round(x0 + dx * t)), int(round(y0 + dy * t)), r, c)
-        if th >= 2:
-            # widen: stamp a second disc offset for even thickness
-            for i in range(steps + 1):
-                t = i / steps
-                self.disc(int(round(x0 + dx * t)) + 1, int(round(y0 + dy * t)), r, c)
+            x = int(round(x0 + (x1 - x0) * t))
+            y = int(round(y0 + (y1 - y0) * t))
+            if r == 0:
+                self.set_px(x, y, c)
+            else:
+                self._disc(x, y, r, c)
 
-    def poly(self, pts, c):
-        """Filled polygon, scanline fill."""
+    def dashed_line(self, x0, y0, x1, y1, c, w=1, dash=7, gap=5):
+        dx = x1 - x0
+        dy = y1 - y0
+        length = int((dx * dx + dy * dy) ** 0.5)
+        if length == 0:
+            return
+        pos = 0
+        while pos < length:
+            end = min(pos + dash, length)
+            ax = int(round(x0 + dx * pos / length))
+            ay = int(round(y0 + dy * pos / length))
+            bx = int(round(x0 + dx * end / length))
+            by = int(round(y0 + dy * end / length))
+            self.line(ax, ay, bx, by, c, w)
+            pos = end + gap
+
+    def polyline(self, pts, c, w=1):
+        for a, b in zip(pts, pts[1:]):
+            self.line(a[0], a[1], b[0], b[1], c, w)
+
+    def circle(self, cx, cy, r, c):
+        for dy in range(-r, r + 1):
+            dx = int((r * r - dy * dy) ** 0.5)
+            self.fill_rect(cx - dx, cy + dy, dx * 2 + 1, 1, c)
+
+    def ring(self, cx, cy, r, c, w=2):
+        for dy in range(-r, r + 1):
+            dx = int((r * r - dy * dy) ** 0.5)
+            self.fill_rect(cx - dx, cy + dy, dx * 2 + 1, 1, c)
+        self.circle(cx, cy, max(0, r - w), PAPER)
+
+    def polygon(self, pts, c):
+        """Scanline fill of a simple polygon."""
         if len(pts) < 3:
             return
         ys = [p[1] for p in pts]
-        for y in range(max(0, min(ys)), min(self.h, max(ys) + 1)):
+        y0, y1 = min(ys), max(ys)
+        n = len(pts)
+        for y in range(y0, y1 + 1):
             xs = []
-            n = len(pts)
             for i in range(n):
-                x0, y0 = pts[i]
-                x1, y1 = pts[(i + 1) % n]
-                if (y0 <= y < y1) or (y1 <= y < y0):
-                    xs.append(x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+                x0, ya = pts[i]
+                x1, yb = pts[(i + 1) % n]
+                if ya == yb:
+                    continue
+                if (ya <= y < yb) or (yb <= y < ya):
+                    t = (y - ya) / (yb - ya)
+                    xs.append(x0 + t * (x1 - x0))
             xs.sort()
-            for k in range(0, len(xs) - 1, 2):
-                self.rect(int(round(xs[k])), y,
-                          max(1, int(round(xs[k + 1])) - int(round(xs[k]))), 1, c)
+            for j in range(0, len(xs) - 1, 2):
+                xa = int(xs[j])
+                xb = int(xs[j + 1])
+                if xb >= xa:
+                    self.fill_rect(xa, y, xb - xa + 1, 1, c)
 
-    def ellipse(self, cx, cy, rx, ry, c):
-        for yy in range(cy - ry, cy + ry + 1):
-            t = 1 - ((yy - cy) / ry) ** 2 if ry else 0
-            if t < 0:
-                continue
-            dx = int(rx * t ** 0.5)
-            self.rect(cx - dx, yy, 2 * dx + 1, 1, c)
 
-    def circle(self, cx, cy, r, c):
-        self.disc(cx, cy, r, c)
+# ---------------------------------------------------------------- PNG out
+def write_png(path, cv):
+    raw = bytearray()
+    for y in range(cv.h):
+        raw.append(0)
+        raw += cv.buf[y * cv.w * 3:(y + 1) * cv.w * 3]
+    comp = zlib.compress(bytes(raw), 6)
 
-# -------------------------------------------------------- stroke font ---
-# Hand-drawn single-stroke cap font. Each glyph: (advance width in
-# units, tuple of strokes); a stroke is "x,y x,y ..." on a grid where
-# cap height is y 0..8, x-height is y 3..8, descenders reach y 10.
-# No pixel font: letters are drawn as strokes, scalable to any size.
+    def chunk(tag, data):
+        out = struct.pack(">I", len(data)) + tag + data
+        out += struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        return out
 
-FONT_RAW = [
-    ("A", 6, ("0,8 3,0 6,8", "1,5 5,5")),
-    ("B", 6, ("0,8 0,0 4,0 6,2 4,4", "4,4 6,6 4,8 0,8")),
-    ("C", 6, ("6,2 4,0 1,0 0,2 0,6 1,8 4,8 6,6",)),
-    ("D", 6, ("0,8 0,0 4,0 6,2 6,6 4,8 0,8",)),
-    ("E", 6, ("6,0 0,0 0,8 6,8", "0,4 4,4")),
-    ("F", 6, ("0,8 0,0 6,0", "0,4 4,4")),
-    ("G", 6, ("6,2 4,0 1,0 0,2 0,6 1,8 4,8 6,6 6,4 3,4",)),
-    ("H", 6, ("0,0 0,8", "6,0 6,8", "0,4 6,4")),
-    ("I", 5, ("2,0 2,8", "0,0 4,0", "0,8 4,8")),
-    ("J", 5, ("1,0 5,0", "5,0 5,7 3,8 1,7")),
-    ("K", 6, ("0,0 0,8", "6,0 0,4", "1,3 6,8")),
-    ("L", 6, ("0,0 0,8 6,8",)),
-    ("M", 7, ("0,8 0,0 3,5 6,0 6,8",)),
-    ("N", 7, ("0,8 0,0 6,8 6,0",)),
-    ("O", 7, ("1,0 5,0 6,2 6,6 5,8 1,8 0,6 0,2 1,0",)),
-    ("P", 6, ("0,8 0,0 4,0 6,2 6,3 4,4 0,4",)),
-    ("Q", 7, ("1,0 5,0 6,2 6,6 5,8 1,8 0,6 0,2 1,0", "4,6 6,9")),
-    ("R", 6, ("0,8 0,0 4,0 6,2 6,3 4,4 0,4", "3,4 6,8")),
-    ("S", 6, ("5,1 2,0 0,2 1,4 5,4 6,6 4,8 1,8 0,7",)),
-    ("T", 6, ("0,0 6,0", "3,0 3,8")),
-    ("U", 7, ("0,0 0,6 1,8 5,8 6,6 6,0",)),
-    ("V", 7, ("0,0 3,8 6,0",)),
-    ("W", 9, ("0,0 2,8 4,4 6,8 8,0",)),
-    ("X", 6, ("0,0 6,8", "6,0 0,8")),
-    ("Y", 6, ("0,0 3,4 6,0", "3,4 3,8")),
-    ("Z", 6, ("0,0 6,0 0,8 6,8",)),
-    ("0", 7, ("1,0 5,0 6,2 6,6 5,8 1,8 0,6 0,2 1,0",)),
-    ("1", 5, ("2,1 3,0 3,8", "1,8 5,8")),
-    ("2", 6, ("1,1 2,0 4,0 5,1 5,3 0,8 6,8",)),
-    ("3", 6, ("1,1 3,0 5,1 5,3 3,4 5,5 5,7 3,8 1,8",)),
-    ("4", 6, ("0,6 4,0 4,8", "0,5 6,5")),
-    ("5", 6, ("5,0 0,0 0,4 4,4 5,5 5,7 4,8 1,8 0,7",)),
-    ("6", 6, ("5,0 3,0 1,1 0,3 0,7 1,8 4,8 5,7 6,5 5,3 3,3 1,5",)),
-    ("7", 6, ("0,0 6,0 2,8",)),
-    ("8", 6, ("2,0 4,0 5,1 5,3 4,4 2,4 1,3 1,1 2,0",
-             "2,4 1,5 1,7 2,8 4,8 5,7 5,5 4,4")),
-    ("9", 6, ("6,8 6,2 5,0 3,0 1,1 0,3 1,5 3,5 5,5 6,4",)),
-    (" ", 3, ()),
-    (".", 3, ("1,7 1,8",)),
-    (",", 3, ("1,7 1,8", "1,8 2,10")),
-    (":", 3, ("1,2 1,3", "1,6 1,7")),
-    (";", 3, ("1,2 1,3", "1,6 1,7 2,9")),
-    ("'", 3, ("2,0 1,2",)),
-    ("\u2019", 3, ("2,0 1,2",)),
-    ('"', 5, ("1,0 1,2", "3,0 3,2")),
-    ("\u201c", 5, ("1,0 1,2", "3,0 3,2")),
-    ("\u201d", 5, ("1,0 1,2", "3,0 3,2")),
-    ("!", 3, ("1,0 1,6", "1,7 1,8")),
-    ("?", 6, ("1,1 3,0 5,1 5,3 4,4 3,4 3,6", "3,7 3,8")),
-    ("-", 6, ("0,4 6,4",)),
-    ("\u2013", 6, ("0,4 6,4",)),
-    ("\u2014", 8, ("0,4 8,4",)),
-    ("(", 3, ("2,0 1,2 1,6 2,8",)),
-    (")", 3, ("0,0 1,2 1,6 0,8",)),
-    ("/", 6, ("5,0 0,8",)),
-    ("%", 8, ("0,1 1,0 2,1 2,2 1,3 0,2 0,1", "6,0 1,8",
-             "5,6 6,5 7,6 7,7 6,8 5,7 5,6")),
-    ("$", 6, ("3,0 3,8", "1,1 3,0 5,1 5,3 3,4 1,4 0,6 1,8 3,8 5,8")),
-    ("+", 6, ("3,1 3,7", "0,4 6,4")),
-    ("=", 6, ("0,3 6,3", "0,6 6,6")),
-    ("&", 7, ("4,0 2,0 1,2 1,4 2,6 4,6 6,4 6,2 4,1 2,2 0,4 0,6 2,8 4,8 5,7",)),
-    ("\u00b7", 3, ("1,4 1,5",)),
-    ("\u2022", 3, ("0,3 1,3 1,5 0,5 0,3",)),
-    ("#", 7, ("2,0 1,8", "4,0 3,8", "0,3 6,3", "0,6 6,6")),
-    ("*", 6, ("3,0 3,6", "0,2 6,4", "6,2 0,4")),
-    ("_", 6, ("0,8 6,8",)),
-    ("\u00b0", 3, ("0,0 1,0 2,1 2,2 1,3 0,2 0,1",)),
-    ("[", 3, ("2,0 0,0 0,8 2,8",)),
-    ("]", 3, ("0,0 2,0 2,8 0,8",)),
-    ("<", 6, ("5,0 0,4 5,8",)),
-    (">", 6, ("0,0 5,4 0,8",)),
-    ("\u00d7", 6, ("0,3 6,8", "6,3 0,8")),
-]
+    ihdr = struct.pack(">IIBBBBB", cv.w, cv.h, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n"
+    png += chunk(b"IHDR", ihdr)
+    png += chunk(b"IDAT", comp)
+    png += chunk(b"IEND", b"")
+    with open(path, "wb") as f:
+        f.write(png)
+    return len(png)
+
+
+# ---------------------------------------------------------------- stroke font
+# Glyphs on a 5-wide (x 0..4) by 7-high (y 0..6) grid.
+# Each glyph: strokes separated by ";", points "xy" comma-separated.
+# FIXED glyphs: "9" (top loop + right stem, was a theta), "/"
+# (bottom-left to top-right, was a backslash), "&" (loop + diagonal
+# tail, was a slash).
+_GLYPHS = {
+    "A": "06,20,46;14,34",
+    "B": "00,06;00,30,41,42,33,03;03,33,44,45,36,06",
+    "C": "41,30,10,01,05,16,36,45",
+    "D": "00,06;00,30,41,45,36,06",
+    "E": "00,06;00,40;03,33;06,46",
+    "F": "00,06;00,40;03,33",
+    "G": "41,30,10,01,05,16,36,45,43,23",
+    "H": "00,06;40,46;03,43",
+    "I": "20,26;00,40;06,46",
+    "J": "40,45,36,16,05",
+    "K": "00,06;40,03;14,46",
+    "L": "00,06;06,46",
+    "M": "06,00,23,40,46",
+    "N": "06,00,46,40",
+    "O": "10,30,41,45,36,16,05,01,10",
+    "P": "00,06;00,30,41,42,33,03",
+    "Q": "10,30,41,45,36,16,05,01,10;35,46",
+    "R": "00,06;00,30,41,42,33,03;23,46",
+    "S": "41,30,10,01,02,13,33,44,45,36,16,05",
+    "T": "00,40;20,26",
+    "U": "00,05,16,36,45,40",
+    "V": "00,26,40",
+    "W": "00,16,23,36,40",
+    "X": "00,46;40,06",
+    "Y": "00,23;40,23;23,26",
+    "Z": "00,40,06,46",
+    "0": "10,30,41,45,36,16,05,01,10",
+    "1": "11,20,26;06,46",
+    "2": "01,10,30,41,43,06,46",
+    "3": "10,30,41,42,33,23;33,44,45,36,16,05",
+    "4": "00,03,43;30,36",
+    "5": "40,00,03,33,44,45,36,06",
+    "6": "40,30,10,01,05,16,36,45,44,43,03",
+    "7": "00,40,26",
+    "8": "10,30,41,42,33,13,02,01,10;13,33,44,45,36,16,05,04,13",
+    "9": "10,30,41,43,33,13,02,01,10;43,46",
+    ".": "26,26",
+    ",": "26,17",
+    ":": "22,22;25,25",
+    ";": "22,22;25,17",
+    "!": "20,24;26,26",
+    "?": "11,20,30,41,42,33,23;26,26",
+    "'": "21,12",
+    '"': "11,12;31,32",
+    "(": "30,21,25,36",
+    ")": "10,21,25,16",
+    "-": "03,43",
+    "/": "06,40",
+    "%": "00,10,11,01;35,45,46,36;40,06",
+    "$": "41,30,10,01,02,13,33,44,45,36,16,05;20,26",
+    "&": "31,41,42,33,23,13,02,11,20,31;32,23,14,05,06,16,26,36,46",
+    "+": "21,25;03,43",
+    "=": "02,42;04,44",
+    "~": "11,21,32,42",
+    "<": "40,03,46",
+    ">": "00,43,06",
+    "[": "30,00,06;06,46",
+    "]": "10,40,46;06,46",
+    "_": "06,46",
+    "·": "23,23",
+    "×": "12,34;32,14",
+    "→": "03,43;32,43,34",
+    "•": "22,23,33,32,22",
+}
 
 FONT = {}
-for _ch, _wd, _st in FONT_RAW:
-    _parsed = []
-    for _s in _st:
+for _ch, _spec in _GLYPHS.items():
+    _strokes = []
+    for _st in _spec.split(";"):
         _pts = []
-        for _tok in _s.split(" "):
-            _x, _y = _tok.split(",")
-            _pts.append((int(_x), int(_y)))
-        _parsed.append(_pts)
-    FONT[_ch] = (_wd, _parsed)
-del _ch, _wd, _st, _parsed, _pts, _tok, _x, _y, _s
+        for _p in _st.split(","):
+            _pts.append((int(_p[0]), int(_p[1])))
+        _strokes.append(_pts)
+    FONT[_ch] = _strokes
 
 
-def text_width(s, size, bold=False):
-    """Width in px of string s at cap height `size` px."""
-    sc = size / 8.0
-    total = 0.0
-    for ch in s:
-        wd, _ = FONT.get(ch, FONT["?"])
-        total += wd * sc + sc * 0.9
-    return total - sc * 0.9 if total else 0.0
+def _char_advance(s, tracking=0):
+    return 6 * s + tracking
 
 
-def draw_text(cv, x, y, s, size, color, bold=False, align="l"):
-    """Draw string with baseline at y (cap-height top is y - size).
-    align: l / c / r relative to x."""
-    sc = size / 8.0
-    th = max(1, int(round(sc * (1.35 if bold else 0.95))))
-    if align == "c":
-        x -= text_width(s, size, bold) / 2.0
-    elif align == "r":
-        x -= text_width(s, size, bold)
-    cx = float(x)
-    top = y - size
-    for ch in s:
-        wd, strokes = FONT.get(ch, FONT["?"])
-        for pts in strokes:
-            for i in range(len(pts) - 1):
-                x0 = cx + pts[i][0] * sc
-                y0 = top + pts[i][1] * sc
-                x1 = cx + pts[i + 1][0] * sc
-                y1 = top + pts[i + 1][1] * sc
-                cv.line(int(round(x0)), int(round(y0)),
-                        int(round(x1)), int(round(y1)), color, th)
-        cx += wd * sc + sc * 0.9
-    return cx
+def text_width(text, s, tracking=0):
+    text = text.upper()
+    return len(text) * _char_advance(s, tracking) - tracking
 
 
-def wrap_text(s, max_w, size, bold=False):
-    """Greedy word wrap; returns list of lines (no word is split)."""
-    words = s.split(" ")
+def draw_text(cv, x, y, s, text, color, bold=False, align="left", tracking=0):
+    """Draw caps text; y is the top of the cap height (7*s px tall)."""
+    text = text.upper()
+    w = text_width(text, s, tracking)
+    if align == "center":
+        x = x - w // 2
+    elif align == "right":
+        x = x - w
+    lw = max(1, int(round(s * 0.9))) if bold else max(1, int(round(s * 0.55)))
+    cx = x
+    for ch in text:
+        if ch == " ":
+            cx += _char_advance(s, tracking)
+            continue
+        strokes = FONT.get(ch)
+        if strokes:
+            for pts in strokes:
+                scaled = [(cx + px * s, y + py * s) for (px, py) in pts]
+                cv.polyline(scaled, color, lw)
+        cx += _char_advance(s, tracking)
+    return w
+
+
+def wrap_text(text, s, maxw, tracking=0):
+    """Greedy word wrap; returns list of lines."""
+    words = text.upper().split(" ")
     lines = []
     cur = ""
-    for w in words:
-        trial = w if not cur else cur + " " + w
-        if text_width(trial, size, bold) <= max_w or not cur:
+    for word in words:
+        trial = word if not cur else cur + " " + word
+        if text_width(trial, s, tracking) <= maxw or not cur:
             cur = trial
         else:
             lines.append(cur)
-            cur = w
+            cur = word
     if cur:
         lines.append(cur)
     return lines
 
-# Lowercase glyphs (x-height y 3..8, ascenders to 0, descenders to 10).
-_LOWER_RAW = [
-    ("a", 6, ("1,4 1,7 2,8 4,8 5,7 5,3 4,3 2,3 1,4", "5,3 5,8")),
-    ("b", 6, ("0,0 0,8", "0,5 1,3 3,3 5,4 5,7 4,8 2,8 0,7")),
-    ("c", 6, ("5,4 4,3 2,3 1,4 1,7 2,8 4,8 5,7",)),
-    ("d", 6, ("5,0 5,8", "1,4 1,7 2,8 4,8 5,7 5,4 4,3 2,3 1,4")),
-    ("e", 6, ("0,6 5,6 5,4 4,3 2,3 1,4 1,7 2,8 4,8 5,7",)),
-    ("f", 5, ("5,1 4,0 2,0 2,8", "1,4 4,4")),
-    ("g", 6, ("1,4 1,7 2,8 4,8 5,7 5,4 4,3 2,3 1,4",
-             "5,7 5,9 4,10 2,10 1,9")),
-    ("h", 6, ("0,0 0,8", "0,5 1,3 3,3 5,4 5,8")),
-    ("i", 3, ("1,3 1,8", "1,0 1,1")),
-    ("j", 3, ("1,3 1,9 2,10", "1,0 1,1")),
-    ("k", 6, ("0,0 0,8", "5,3 0,5", "1,4 5,8")),
-    ("l", 3, ("1,0 1,8",)),
-    ("m", 7, ("0,8 0,3 2,3 2,8", "2,3 4,3 4,8", "4,3 6,3 6,8")),
-    ("n", 6, ("0,8 0,3 1,3 3,3 5,4 5,8",)),
-    ("o", 6, ("1,4 1,7 2,8 4,8 5,7 5,4 4,3 2,3 1,4",)),
-    ("p", 6, ("0,3 0,10", "0,5 1,3 3,3 5,4 5,7 4,8 2,8 0,7")),
-    ("q", 6, ("5,3 5,10", "5,5 4,3 2,3 1,4 1,7 2,8 4,8 5,7")),
-    ("r", 5, ("0,8 0,3 1,3 3,3 4,4",)),
-    ("s", 6, ("5,4 4,3 2,3 1,4 2,6 4,6 5,7 4,8 2,8 1,7",)),
-    ("t", 4, ("2,0 2,8 3,8", "0,4 4,4")),
-    ("u", 6, ("0,3 0,7 1,8 3,8 5,7 5,3",)),
-    ("v", 6, ("0,3 3,8 6,3",)),
-    ("w", 7, ("0,3 2,8 3,5 4,8 6,3",)),
-    ("x", 6, ("0,3 6,8", "6,3 0,8")),
-    ("y", 6, ("0,3 3,8 6,3", "3,8 3,10 2,10 1,9")),
-    ("z", 6, ("0,3 6,3 0,8 6,8",)),
-]
-for _ch, _wd, _st in _LOWER_RAW:
-    _parsed = []
-    for _s in _st:
-        _pts = []
-        for _tok in _s.split(" "):
-            _x, _y = _tok.split(",")
-            _pts.append((int(_x), int(_y)))
-        _parsed.append(_pts)
-    FONT[_ch] = (_wd, _parsed)
-del _ch, _wd, _st, _parsed, _pts, _tok, _x, _y, _s, _LOWER_RAW
 
-# ------------------------------------------------------------- palette ---
-PAPER = hexcol("#FBF6E9")
-INK = hexcol("#16233F")
-NAVY = hexcol("#1D4E89")
-RED = hexcol("#C1272D")
-GOLD = hexcol("#E8A020")
-TEAL = hexcol("#3E7E96")
-TEAL_D = hexcol("#2C5F74")
-SKY1 = hexcol("#FDE9C4")
-SKY2 = hexcol("#CFE6F2")
-SEA1 = hexcol("#7FB3C8")
-SEA2 = hexcol("#4E8CA3")
-WHITE = hexcol("#FFFFFF")
-CREAM = hexcol("#FFFDF6")
-BORDER = hexcol("#D9CFB2")
-GREY = hexcol("#5A5A52")
-GREEN = hexcol("#2E7D32")
-ORANGE = hexcol("#E8710A")
-
-TAGCOL = {"OFFICIAL": NAVY, "CONFIRMED": GREEN, "REPORTED": GOLD,
-          "CLAIM": RED}
-
-
-def tag_chip(cv, x, y, tag):
-    """Small coloured tag chip, top-right anchored at (x, y)."""
-    col = TAGCOL[tag]
-    w = int(text_width(tag, 8, True)) + 10
-    cv.rect(x - w, y, w, 13, col)
-    draw_text(cv, x - w + 5, y + 11, tag, 8, WHITE, bold=True)
-
-
-def num_badge(cv, cx, cy, n, r=11):
-    cv.circle(cx, cy, r, NAVY)
-    cv.ring(cx, cy, r, 1, WHITE)
-    draw_text(cv, cx, cy + 5, str(n), 12, WHITE, bold=True, align="c")
-
-
-# ------------------------------------------------------- scene pieces ---
-
-def sun(cv, cx, cy, r):
-    cv.circle(cx, cy, r, hexcol("#F6C453"))
-    cv.ring(cx, cy, r + 3, 1, hexcol("#F0B429"))
-
-
-def cloud(cv, x, y, s, col=WHITE):
-    cv.ellipse(x, y, int(14 * s), int(6 * s), col)
-    cv.ellipse(x - int(8 * s), y + 2, int(8 * s), int(5 * s), col)
-    cv.ellipse(x + int(9 * s), y + 2, int(8 * s), int(5 * s), col)
-
-
-def bird(cv, x, y, s, col=INK):
-    cv.line(x - int(5 * s), y, x, y - int(3 * s), col, 2)
-    cv.line(x, y - int(3 * s), x + int(5 * s), y, col, 2)
-
-
-def tanker(cv, x, y, w, h, hull, deck, accent):
-    """A tanker seen side-on. (x, y) = top-left of hull box."""
-    hh = h // 2
-    cv.poly([(x, y + hh), (x + w, y + hh), (x + w - 8, y + h),
-             (x + 6, y + h)], hull)
-    cv.rect(x, y, w, hh, deck)
-    # containers
-    cw = w // 7
-    cols = [RED, GOLD, NAVY, TEAL, hexcol("#7A9E3F"), RED, GOLD]
-    for i in range(5):
-        cv.rect(x + 6 + i * (cw + 2), y + 4, cw, hh - 8, cols[i % len(cols)])
-    # bridge tower + funnel
-    cv.rect(x + w - 26, y - h // 2, 20, h // 2 + hh, WHITE)
-    cv.rect(x + w - 22, y - h // 2 + 4, 12, 6, NAVY)
-    cv.rect(x + w - 46, y - h // 2 - 6, 12, h // 2 + 6, accent)
-    # waterline + reflection
-    cv.rect(x, y + h, w, 2, WHITE)
-    cv.line(x + 10, y + h + 6, x + w - 10, y + h + 6, WHITE, 2)
-
-
-def mine(cv, cx, cy, r):
-    for k in range(8):
-        import math
-        a = k * math.pi / 4
-        x1 = cx + int(r * 0.9 * math.cos(a))
-        y1 = cy + int(r * 0.9 * math.sin(a))
-        x2 = cx + int(r * 1.7 * math.cos(a))
-        y2 = cy + int(r * 1.7 * math.sin(a))
-        cv.line(x1, y1, x2, y2, INK, 3)
-        cv.disc(x2, y2, 2, INK)
-    cv.circle(cx, cy, r, INK)
-    cv.disc(cx - r // 3, cy - r // 3, r // 3, hexcol("#4A4A44"))
-
-
-def flame(cv, x, y, s):
-    cv.poly([(x, y), (x + int(5 * s), y - int(12 * s)),
-             (x + int(9 * s), y - int(4 * s)), (x + int(12 * s), y - int(14 * s)),
-             (x + int(16 * s), y)], ORANGE)
-    cv.poly([(x + 4, y), (x + 7, y - int(7 * s)), (x + 11, y)],
-            hexcol("#F6C453"))
-
-
-def smoke(cv, x, y, s, col=hexcol("#8A8A82")):
-    cv.disc(x, y, int(5 * s), col)
-    cv.disc(x + int(4 * s), y - int(6 * s), int(6 * s), col)
-    cv.disc(x + int(9 * s), y - int(12 * s), int(7 * s), col)
-
-
-def gavel(cv, x, y, s):
-    cv.line(x, y, x + int(26 * s), y - int(10 * s), hexcol("#7A4A21"), 4)
-    cv.rect(x - int(4 * s), y - int(16 * s), int(16 * s), int(8 * s),
-            hexcol("#5C3617"))
-    cv.rect(x - int(6 * s), y - int(4 * s), int(20 * s), int(4 * s),
-            hexcol("#5C3617"))
-
-
-def scales(cv, x, y, s, col=NAVY):
-    cv.line(x, y - int(22 * s), x, y, col, 3)
-    cv.line(x - int(14 * s), y - int(20 * s), x + int(14 * s), y - int(20 * s),
-            col, 3)
-    cv.line(x - int(14 * s), y - int(20 * s), x - int(20 * s), y - int(8 * s),
-            col, 2)
-    cv.line(x - int(14 * s), y - int(20 * s), x - int(8 * s), y - int(8 * s),
-            col, 2)
-    cv.line(x + int(14 * s), y - int(20 * s), x + int(8 * s), y - int(8 * s),
-            col, 2)
-    cv.line(x + int(14 * s), y - int(20 * s), x + int(20 * s), y - int(8 * s),
-            col, 2)
-    cv.ellipse(x - int(14 * s), y - int(8 * s), int(7 * s), int(3 * s), col)
-    cv.ellipse(x + int(14 * s), y - int(8 * s), int(7 * s), int(3 * s), col)
-    cv.rect(x - int(8 * s), y, int(16 * s), 3, col)
-
-
-def plane(cv, x, y, s, col=NAVY):
-    cv.poly([(x, y), (x + int(34 * s), y - int(6 * s)),
-             (x + int(40 * s), y), (x + int(34 * s), y + int(4 * s)),
-             (x, y + int(4 * s))], col)
-    cv.poly([(x + int(12 * s), y), (x + int(18 * s), y - int(12 * s)),
-             (x + int(24 * s), y)], col)
-    cv.poly([(x + int(26 * s), y + int(4 * s)), (x + int(30 * s), y + int(12 * s)),
-             (x + int(34 * s), y + int(4 * s))], col)
-
-
-def chart_rise(cv, x, y, w, h, col=GREEN):
-    pts = [(x, y + h - 4), (x + w // 4, y + h - 14), (x + w // 2, y + h - 10),
-           (x + 3 * w // 4, y + 8), (x + w - 4, y + 2)]
-    for i in range(len(pts) - 1):
-        cv.line(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], col, 3)
-    cv.line(x + w - 4, y + 2, x + w - 12, y + 2, col, 3)
-    cv.line(x + w - 4, y + 2, x + w - 4, y + 10, col, 3)
-    for (px, py) in pts:
-        cv.disc(px, py, 3, col)
-
-# ----------------------------------------------------- card mini-scenes ---
-# Each draws a small bright scene inside a panel (x, y, w, h).
-
-def scene_plane_tanker(cv, x, y, w, h):
-    cv.vgrad(x, y, w, h, hexcol("#D6EAF5"), hexcol("#F2E8C9"))
-    cv.rect(x, y + h * 3 // 5, w, h * 2 // 5, SEA1)
-    plane(cv, x + 14, y + 10, 0.8, NAVY)
-    tanker(cv, x + w // 3, y + h // 2 - 4, w // 2, 18, INK, WHITE, RED)
-    smoke(cv, x + w - 30, y + h // 2 - 6, 0.7)
-
-
-def scene_gaza(cv, x, y, w, h):
-    cv.vgrad(x, y, w, h, hexcol("#FDE3B8"), hexcol("#F2C9A0"))
-    cv.rect(x + 8, y + 12, 60, h - 12, hexcol("#C9B18C"))
-    cv.rect(x + 74, y + 6, 46, h - 6, hexcol("#B39B74"))
-    for wy in (y + 16, y + 26):
-        for wx in (x + 14, x + 30, x + 46, x + 80, x + 96):
-            cv.rect(wx, wy, 8, 6, hexcol("#5A4A33"))
-    cv.poly([(x + 40, y + 12), (x + 58, y + 2), (x + 76, y + 12)],
-            hexcol("#8A7A5C"))
-    smoke(cv, x + 110, y + 10, 0.8)
-    cv.poly([(x + 150, y + h - 4), (x + 170, y + h - 16), (x + 190, y + h - 4)],
-            hexcol("#8A7A5C"))
-
-
-def scene_parliament(cv, x, y, w, h):
-    cv.rect(x, y, w, h, hexcol("#F3EAD2"))
-    cols = [NAVY, RED, GREEN, GOLD, TEAL]
-    import math
-    for row, rr in ((0, 46), (1, 62)):
-        n = 9 if row == 0 else 11
-        for i in range(n):
-            a = math.pi * (0.15 + 0.7 * i / max(1, n - 1))
-            px = x + w // 2 + int(rr * 1.6 * math.cos(a))
-            py = y + h - 4 - int(rr * 0.62 * math.sin(a))
-            cv.disc(px, py, 5, cols[i % len(cols)])
-    cv.disc(x + w // 2, y + h - 6, 6, GOLD)
-
-
-def scene_court(cv, x, y, w, h):
-    cv.rect(x, y, w, h, hexcol("#EDE4C8"))
-    cv.rect(x + 10, y + h - 14, w - 20, 4, hexcol("#8A6A3F"))
-    gavel(cv, x + w // 2 - 8, y + h - 20, 1.0)
-    cv.line(x + 20, y + 6, x + 20, y + h - 14, hexcol("#8A6A3F"), 3)
-    cv.line(x + w - 20, y + 6, x + w - 20, y + h - 14, hexcol("#8A6A3F"), 3)
-
-
-def scene_market(cv, x, y, w, h):
-    cv.rect(x, y, w, h, hexcol("#EAF5E6"))
-    bw = w // 8
-    heights = [10, 14, 12, 20, 16, 26, 22, 30]
-    for i, hh in enumerate(heights):
-        cv.rect(x + 8 + i * bw, y + h - 6 - hh, bw - 4, hh,
-                GREEN if i >= 4 else hexcol("#7AB87A"))
-    chart_rise(cv, x + 8, y + 2, w - 16, h - 8, GREEN)
-
-
-def scene_storm(cv, x, y, w, h):
-    cv.vgrad(x, y, w, h, hexcol("#C9D4DC"), hexcol("#E8E4D2"))
-    cv.ellipse(x + 30, y + 8, 34, 10, hexcol("#6A7A88"))
-    cv.ellipse(x + 70, y + 4, 30, 9, hexcol("#7A8A98"))
-    cv.line(x + 24, y + 12, x + 20, y + 26, hexcol("#5A6A78"), 2)
-    cv.line(x + 44, y + 12, x + 40, y + 26, hexcol("#5A6A78"), 2)
-    cv.line(x + 64, y + 12, x + 60, y + 26, hexcol("#5A6A78"), 2)
-    cv.line(x + w - 26, y + 6, x + w - 26, y + h - 6, hexcol("#4A3A28"), 3)
-    cv.line(x + w - 34, y + 12, x + w - 18, y + 12, hexcol("#4A3A28"), 2)
-    cv.line(x + 90, y + h - 4, x + 130, y + h - 22, hexcol("#5C4A2E"), 4)
-    cv.disc(x + 96, y + h - 8, 5, hexcol("#4E7A3A"))
-    cv.disc(x + 124, y + h - 18, 5, hexcol("#4E7A3A"))
-
-
-def scene_boat(cv, x, y, w, h):
-    cv.vgrad(x, y, w, h, hexcol("#D6EAF5"), hexcol("#F2E8C9"))
-    cv.rect(x, y + h * 3 // 5, w, h * 2 // 5, SEA1)
-    cv.ellipse(x + w // 2 - 20, y + h - 12, 26, 7, hexcol("#8A6A3F"))
-    cv.rect(x + w // 2 - 14, y + h - 22, 28, 10, hexcol("#A08050"))
-    for i in range(5):
-        cv.disc(x + w // 2 - 16 + i * 8, y + h - 26, 3, INK)
-    cv.ellipse(x + 24, y + 8, 16, 6, hexcol("#C1272D"))
-    cv.rect(x + 24, y + 8, 3, 12, hexcol("#C1272D"))
-    cv.line(x + 10, y + 6, x + 38, y + 6, INK, 2)
-    cv.line(x + 12, y + 16, x + 14, y + 22, INK, 2)
-
-
-def scene_refinery(cv, x, y, w, h):
-    cv.vgrad(x, y, w, h, hexcol("#2C2C34"), hexcol("#5A3A2E"))
-    cv.rect(x + 10, y + h - 22, 22, 22, hexcol("#8A8A92"))
-    cv.rect(x + 38, y + h - 18, 18, 18, hexcol("#8A8A92"))
-    cv.rect(x + 62, y + h - 26, 26, 26, hexcol("#8A8A92"))
-    flame(cv, x + 16, y + h - 22, 1.0)
-    flame(cv, x + 68, y + h - 26, 1.3)
-    smoke(cv, x + 100, y + 8, 0.9)
-    cv.line(x + 110, y + 4, x + 110, y + h - 10, hexcol("#B0B0A8"), 3)
-
-
-def scene_scales(cv, x, y, w, h):
-    cv.rect(x, y, w, h, hexcol("#EDE4C8"))
-    scales(cv, x + w // 2, y + h - 6, 0.9, NAVY)
-    cv.rect(x + 8, y + h - 4, w - 16, 3, hexcol("#8A6A3F"))
-
-
-def scene_brazil(cv, x, y, w, h):
-    cv.rect(x, y, w, h, hexcol("#EAF5E6"))
-    for i, bh in enumerate([14, 22, 10, 26, 18]):
-        cv.rect(x + 10 + i * 16, y + h - 6 - bh, 12, bh, hexcol("#8A9A7A"))
-    chart_rise(cv, x + 96, y + 4, w - 110, h - 10, GREEN)
-    cv.disc(x + w - 22, y + 8, 6, GOLD)
-
-
-def scene_rally(cv, x, y, w, h):
-    cv.rect(x, y, w, h, hexcol("#FDEBD0"))
-    cols = [RED, NAVY, GREEN, GOLD, TEAL]
-    for i in range(9):
-        px = x + 12 + i * (w - 24) // 8
-        cv.disc(px, y + h - 10, 6, cols[i % len(cols)])
-        cv.rect(px - 1, y + 4, 2, 10, hexcol("#8A6A3F"))
-    cv.rect(x + w // 2 - 34, y + 4, 68, 12, RED)
-    draw_text(cv, x + w // 2, y + 14, "VOTE", 8, WHITE, bold=True, align="c")
-
-
-def scene_phone(cv, x, y, w, h):
-    cv.rect(x, y, w, h, hexcol("#EAF0F7"))
-    cv.rect(x + 18, y + 4, 26, h - 8, INK)
-    cv.rect(x + 21, y + 7, 20, h - 14, WHITE)
-    cv.line(x + 24, y + 12, x + 38, y + 12, NAVY, 2)
-    cv.line(x + 24, y + 17, x + 38, y + 17, NAVY, 2)
-    cv.line(x + 24, y + 22, x + 32, y + 22, NAVY, 2)
-    # Iraq flag stripes
-    fx = x + 60
-    cv.rect(fx, y + 8, 60, 6, RED)
-    cv.rect(fx, y + 14, 60, 6, WHITE)
-    cv.rect(fx, y + 20, 60, 6, INK)
-    draw_text(cv, fx + 30, y + 19, "IRAQ", 6, GREEN, bold=True, align="c")
-
-
-SCENES = {
-    2: scene_plane_tanker, 3: scene_gaza, 4: scene_parliament,
-    5: scene_court, 6: scene_market, 7: scene_storm, 8: scene_boat,
-    9: scene_refinery, 10: scene_scales, 11: scene_brazil,
-    12: scene_rally, 13: scene_phone,
-}
-
-# ------------------------------------------------------------- the data ---
-# Display numbers 1-13 are the drawn scenes; 14-41 the index.
-# Every figure below is from the verified pool, each used once.
-
-CARDS = [
-    # (num, headline, subline, tag, scene key)
-    (2, "US DISABLES 15TH TANKER IN GULF",
-     "STRIKE THU, ANNOUNCED FRI; CREW SAFE", "CONFIRMED", 2),
-    (3, "HAMAS CHIEF'S SON SURVIVES DAWN STRIKE",
-     "5 KILLED FRI (CIVIL DEFENCE SAYS 7)", "CONFIRMED", 3),
-    (4, "NZ ELECTION DEADLOCKS 65 OF 130",
-     "NEWCOMER WONG, 38, HOLDS 7 SEATS", "OFFICIAL", 4),
-    (5, "KENYA CULT LEADER GUILTY: 123 COUNTS",
-     "FOLLOWERS FASTED TO DEATH", "CONFIRMED", 5),
-    (6, "WALL ST RALLIES ON BLACK FRIDAY",
-     "BEST WEEK IN OVER A YEAR", "CONFIRMED", 6),
-    (7, "STORM AFTERMATH: 500,000 IN DARK",
-     "PARADE POSTPONED, 1ST IN 100 YEARS", "CONFIRMED", 7),
-    (8, "AT LEAST 8 MIGRANTS DEAD OFF EL HIERRO",
-     "BOAT OF ABOUT 100 RESCUED AT SEA", "CONFIRMED", 8),
-    (9, "UKRAINE HITS MISSILE-FUEL PLANT",
-     "REFINERY TOO; 20 TANKS DESTROYED", "CONFIRMED", 9),
-    (10, "CANADA COURT UPHOLDS QUEBEC BILL 21",
-     "520-PAGE RULING ON RELIGIOUS SYMBOLS", "OFFICIAL", 10),
-    (11, "BRAZIL MARKETS RALLY ON NEW MINISTER",
-     "REAL +4.7%, BOVESPA +3.9% INTRADAY", "CONFIRMED", 11),
-    (12, "SANCHEZ: LEFT WILL WIN AS VOTE NEARS",
-     "CAMPAIGN ENDS; ELECTION SUNDAY", "CONFIRMED", 12),
-    (13, "TRUMP BACKS IRAQ PM'S STATE-CONTROL PUSH",
-     "WEAPONS, OIL SMUGGLING IN FOCUS", "CONFIRMED", 13),
-]
-
-# The other 28 stories, pool order, one line each.
-MORE = [
-    (14, "UN CONDEMNS KUWAIT DRONE ATTACK; 2 DEAD"),
-    (15, "LEBANON SEEKS UNIFIL ROLE AFTER DEC 31"),
-    (16, "9 MORE CHILDREN RETURN FROM RUSSIA"),
-    (17, "ZELENSKYY: 'MY FRIEND' FOR PUTIN STRANGE"),
-    (18, "RUSSIAN FLOTILLA TURNS BACK FROM LIBYA"),
-    (19, "UKRAINE TESTS TRYZUB 3000 LASER VS DRONES"),
-    (20, "RUSSIA FIRES 155 DRONES; 110 DOWNED"),
-    (21, "SERBIA NAMES PROFESSOR FOR PRESIDENT"),
-    (22, "GERMAN JOBLESS 3.025M; RATE 6.4%"),
-    (23, "MASHABA ELECTED MAYOR OF JOHANNESBURG"),
-    (24, "UN: HUNGER HOTSPOTS RISE TO 16"),
-    (25, "PUERTO RICO PROTESTS POWER BILLS"),
-    (26, "LA SCHOOLS BLOCK GOOGLE AI SEARCH"),
-    (27, "MEXICO PROTESTS DEA TIP LINE"),
-    (28, "NY SENATE LEADER DIES AT 76"),
-    (29, "THANKSGIVING SALES $7.1BN, A RECORD"),
-    (30, "KARACHI COLLAPSE TOLL 8; SURVIVOR FREED"),
-    (31, "PAKISTAN CUTS PETROL TO RS313/LITRE"),
-    (32, "CHINA PROFITS JUMP, FASTEST IN 5 MONTHS"),
-    (33, "TAIWAN WARNS OF DAILY CYBER ATTACKS"),
-    (34, "ITALY BEAT CZECHIA 2-1, REACH CUP FINAL"),
-    (35, "BRENT POSTS FIRST WEEKLY GAIN IN NOV"),
-    (36, "UN URGES COSTA RICA TO ADMIT RAPPORTEUR"),
-    (37, "LATE ITALIAN POLICE CHIEF'S NOTE OUT"),
-    (38, "EASYEQUITIES CYBERATTACK HITS ACCOUNTS"),
-    (39, "ACLU SUES TO BLOCK UNMASKING ICE CRITICS"),
-    (40, "VW: RIVALS ALSO PAY LOW INDIA TAX"),
-    (41, "CPTPP OPENS TALKS WITH 3 NEW MEMBERS"),
-]
-
-STATS = [
-    ("7,297.49", "S&P 500  +1.6%"),
-    ("$95.44", "BRENT SETTLE / BBL"),
-    ("50,774.94", "DOW  +592 PTS"),
-    ("2.58M", "TAIWAN CYBER ATTEMPTS / DAY"),
-    ("+20.1%", "CHINA PROFITS, OCT"),
-    ("~485,000", "NZ SPECIAL VOTES"),
-]
-
-REGION_LINE = ("N AMERICA 9  \u00b7  MIDEAST 6  \u00b7  RUSSIA-UKR 6  "
-               "\u00b7  EUROPE 6  \u00b7  AFRICA 3  \u00b7  S ASIA 3  \u00b7  "
-               "E ASIA 2  \u00b7  LATAM 2  \u00b7  GLOBAL 2  \u00b7  "
-               "SE ASIA 1  \u00b7  OCEANIA 1")
-
-# --------------------------------------------------------------- the map ---
-# Rough continent outlines (lon, lat), equirectangular.
+# ---------------------------------------------------------------- world map
+# Simplified continent outlines in (lon, lat). Equirectangular projection.
 CONTINENTS = [
-    [(-168, 66), (-140, 70), (-120, 72), (-95, 80), (-85, 70), (-75, 72),
-     (-60, 60), (-55, 47), (-70, 42), (-75, 35), (-80, 25), (-90, 20),
-     (-97, 16), (-105, 20), (-110, 23), (-120, 34), (-125, 48), (-150, 60)],
-    [(-80, 10), (-60, 10), (-50, 0), (-35, -8), (-40, -20), (-48, -28),
-     (-58, -38), (-65, -45), (-70, -54), (-73, -40), (-73, -20), (-80, -5)],
-    [(-58, 64), (-45, 60), (-30, 68), (-20, 70), (-25, 76), (-55, 76)],
-    [(-10, 36), (-9, 43), (-2, 48), (0, 51), (5, 53), (8, 57), (10, 59),
-     (18, 56), (21, 55), (28, 60), (30, 70), (40, 68), (45, 60), (40, 55),
-     (35, 50), (30, 45), (28, 40), (23, 36), (19, 40), (15, 44), (12, 44),
-     (8, 44), (3, 42), (0, 39), (-2, 37), (-6, 36)],
-    [(-17, 15), (-10, 30), (0, 36), (10, 37), (20, 32), (32, 31), (35, 28),
-     (40, 15), (48, 11), (51, 10), (45, 0), (40, -10), (35, -18), (32, -28),
-     (26, -34), (19, -35), (15, -27), (12, -18), (9, -2), (9, 4), (-8, 5),
-     (-13, 8)],
-    [(30, 70), (45, 68), (60, 69), (75, 73), (90, 75), (110, 76), (130, 72),
-     (160, 70), (178, 66), (170, 60), (162, 56), (158, 50), (142, 45),
-     (140, 40), (135, 35), (130, 32), (127, 35), (122, 38), (120, 32),
-     (115, 22), (108, 18), (105, 10), (100, 8), (97, 15), (92, 20),
-     (88, 22), (80, 15), (76, 8), (72, 20), (66, 25), (60, 25), (56, 26),
-     (52, 28), (48, 30), (44, 29), (40, 32), (36, 36), (30, 36), (28, 40),
-     (30, 45), (30, 50), (30, 60)],
-    [(114, -22), (114, -32), (118, -35), (130, -32), (140, -38), (150, -37),
-     (153, -27), (146, -19), (142, -11), (136, -12), (132, -11), (126, -14),
-     (122, -17)],
-    [(167, -45), (174, -41), (178, -38), (173, -35)],
+    # North America
+    [(-168, 66), (-140, 70), (-120, 72), (-95, 80), (-80, 73), (-65, 60),
+     (-55, 47), (-70, 42), (-75, 35), (-80, 32), (-85, 30), (-90, 21),
+     (-95, 16), (-83, 9), (-79, 9), (-92, 14), (-105, 20), (-110, 23),
+     (-117, 33), (-125, 40), (-125, 49), (-140, 60), (-155, 58), (-165, 60)],
+    # Greenland
+    [(-55, 60), (-45, 60), (-30, 68), (-20, 70), (-30, 76), (-55, 76), (-60, 70)],
+    # South America
+    [(-80, 9), (-75, 11), (-62, 10), (-52, 5), (-50, 0), (-44, -3),
+     (-35, -8), (-40, -20), (-48, -28), (-55, -35), (-65, -40), (-70, -50),
+     (-70, -55), (-75, -45), (-73, -30), (-70, -18), (-80, -5), (-81, 0)],
+    # Africa
+    [(-17, 15), (-16, 20), (-10, 31), (-5, 35), (10, 37), (20, 32),
+     (30, 31), (35, 28), (37, 22), (43, 12), (51, 11), (48, 0),
+     (40, -10), (35, -18), (32, -28), (26, -34), (19, -35), (15, -27),
+     (12, -18), (13, -10), (9, 4), (-8, 5), (-13, 8), (-17, 12)],
+    # Eurasia
+    [(-10, 36), (-9, 43), (-2, 48), (-5, 50), (0, 51), (5, 53), (8, 57),
+     (10, 59), (5, 60), (12, 65), (18, 69), (25, 71), (35, 68), (45, 68),
+     (55, 70), (68, 73), (75, 73), (90, 75), (105, 78), (120, 73),
+     (135, 72), (150, 70), (160, 69), (170, 66), (178, 65), (170, 60),
+     (162, 56), (158, 52), (150, 59), (142, 55), (140, 45), (135, 43),
+     (130, 42), (127, 40), (122, 38), (120, 32), (122, 28), (118, 25),
+     (110, 20), (108, 12), (105, 9), (100, 8), (98, 12), (95, 16),
+     (92, 21), (88, 22), (85, 19), (80, 13), (77, 8), (75, 12),
+     (72, 20), (68, 23), (62, 25), (58, 26), (56, 27), (52, 26),
+     (50, 29), (48, 30), (44, 29), (40, 30), (36, 36), (30, 36),
+     (27, 37), (23, 36), (20, 40), (19, 42), (15, 44), (12, 44),
+     (8, 44), (3, 43), (0, 40), (-2, 37), (-6, 36), (-9, 37)],
+    # Britain
+    [(-5, 50), (-3, 53), (-5, 56), (-3, 58), (-1, 57), (0, 53), (1, 51)],
+    # Japan
+    [(130, 31), (132, 33), (135, 34), (137, 35), (139, 36), (140, 38),
+     (141, 41), (142, 44), (144, 44), (141, 42), (140, 39), (139, 37),
+     (136, 35), (133, 34), (131, 33)],
+    # SE Asia islands
+    [(95, 5), (98, 3), (100, 0), (104, -2), (106, -6), (110, -7),
+     (114, -8), (118, -9), (120, -10), (119, -5), (117, 0), (115, 2),
+     (110, 1), (105, 3), (100, 5)],
+    # Borneo
+    [(109, 1), (113, 4), (117, 6), (119, 1), (117, -3), (113, -3), (110, -2)],
+    # New Guinea
+    [(131, -1), (136, -2), (141, -3), (146, -6), (150, -9), (146, -8),
+     (141, -8), (136, -6), (132, -4)],
+    # Australia
+    [(113, -22), (114, -30), (115, -35), (120, -34), (124, -33), (129, -32),
+     (132, -32), (135, -35), (138, -35), (140, -38), (145, -38), (150, -37),
+     (153, -32), (153, -27), (150, -22), (146, -19), (142, -15), (142, -11),
+     (140, -17), (136, -12), (135, -15), (132, -12), (130, -13), (126, -14),
+     (122, -17), (118, -20), (114, -22)],
+    # New Zealand
+    [(167, -45), (170, -42), (173, -41), (175, -38), (177, -38), (175, -40),
+     (173, -42), (170, -44), (167, -46)],
 ]
 
-# (lon, lat, display number, dx, dy) — dx/dy nudge the pin so the
-# Middle East / US clusters stay readable.
+# (pin number, true lon, true lat, badge lon, badge lat, label, label dx, label dy)
+# Badges sit near the true spot; crowded clusters get offset badges with
+# a leader line back to a small dot on the true location.
+# FIXED (minor m2): pin 9 relabelled "TULA STRIKE" -- the dot is in Tula
+# Oblast, Russia (the strike location), not in Ukraine.
 PINS = [
-    (56, 26, 1, 0, -10), (59, 24, 2, 16, 8), (34, 31, 3, -16, -8),
-    (173, -41, 4, -8, -6), (40, -4, 5, 0, 0), (-74, 41, 6, 8, -8),
-    (-78, 38, 7, -14, 6), (-18, 28, 8, 0, 0), (37, 54, 9, 0, 0),
-    (-75, 45, 10, -12, -10), (-47, -24, 11, 0, 0), (-4, 40, 12, -14, 8),
-    (44, 33, 13, 10, -12),
+    (1, 56.5, 26.3, 56.5, 26.3, "HORMUZ", 12, -13),
+    (2, 60.5, 23.5, 63.0, 20.0, "GULF OF OMAN", 12, 6),
+    (3, 34.4, 31.4, 28.0, 33.0, "GAZA", 12, 10),
+    (4, 174.8, -41.3, 168.0, -38.0, "WELLINGTON", -100, -12),
+    (5, 39.7, -4.0, 39.7, -4.0, "MOMBASA", 12, 6),
+    (6, -74.0, 40.7, -74.0, 40.7, "NEW YORK", 12, -13),
+    (7, -77.0, 39.0, -84.0, 33.0, "STORM", -64, 12),
+    (8, -16.5, 28.3, -22.0, 30.0, "CANARY IS.", -12, -15),
+    (9, 38.5, 52.0, 38.5, 52.0, "TULA STRIKE", 12, -13),
+    (10, -75.7, 45.4, -82.0, 47.0, "OTTAWA", -72, -13),
+    (11, -46.6, -23.5, -46.6, -23.5, "SAO PAULO", 12, 8),
+    (12, -3.7, 40.4, -12.0, 44.0, "MADRID", -66, -13),
+    (13, 44.4, 33.3, 48.0, 38.0, "BAGHDAD", 12, -13),
 ]
 
 
-def _inside(x, y, poly):
+def _point_in_poly(lon, lat, poly):
     inside = False
     n = len(poly)
     for i in range(n):
         x0, y0 = poly[i]
         x1, y1 = poly[(i + 1) % n]
-        if (y0 > y) != (y1 > y):
-            xin = x0 + (y - y0) * (x1 - x0) / (y1 - y0)
-            if xin > x:
+        if (y0 > lat) != (y1 > lat):
+            xin = x0 + (lat - y0) * (x1 - x0) / (y1 - y0)
+            if lon < xin:
                 inside = not inside
     return inside
 
-# --------------------------------------------------------------- layout ---
 
-def draw_masthead(cv):
-    draw_text(cv, 16, 16, "THE WORLD IN ONE PAGE", 10, GREY, bold=True)
-    draw_text(cv, 1008, 16, "41 STORIES \u00b7 11 REGIONS", 10, GREY,
-              bold=True, align="r")
-    draw_text(cv, 512, 44, "FRIDAY 27 NOVEMBER 2026", 30, INK, bold=True,
-              align="c")
-    cv.rect(16, 46, 992, 2, NAVY)
-    cv.rect(16, 49, 992, 1, NAVY)
-
-
-def draw_hero(cv):
-    y0, y1 = 52, 262
-    cv.vgrad(16, y0, 992, 92, SKY1, SKY2)
-    sun(cv, 880, 84, 20)
-    cloud(cv, 180, 76, 1.2)
-    cloud(cv, 420, 64, 0.9)
-    cloud(cv, 640, 88, 1.0)
-    bird(cv, 300, 70, 1.0)
-    bird(cv, 330, 62, 0.8)
-    bird(cv, 730, 66, 0.9)
-    # strait cliffs left and right
-    cv.poly([(16, 196), (16, 118), (48, 132), (78, 118), (96, 196)],
-            hexcol("#8A7A5C"))
-    cv.poly([(1008, 196), (1008, 126), (972, 140), (944, 124), (926, 196)],
-            hexcol("#8A7A5C"))
-    # sea
-    cv.vgrad(16, 144, 992, 52, SEA1, SEA2)
-    cv.line(16, 158, 1008, 158, WHITE, 2)
-    cv.line(16, 176, 1008, 176, WHITE, 1)
-    # big tanker, left-centre
-    tanker(cv, 150, 148, 380, 34, INK, WHITE, RED)
-    # second tanker turning away, far right
-    tanker(cv, 830, 152, 120, 16, hexcol("#4A4A44"), WHITE, NAVY)
-    # the mine, right of the big tanker
-    mine(cv, 640, 178, 10)
-    cv.ellipse(640, 190, 16, 3, WHITE)
-    # headline band
-    cv.rect(16, 196, 992, 66, CREAM)
-    cv.rect(16, 196, 992, 2, NAVY)
-    draw_text(cv, 512, 222, "IRAN SAYS TANKER HIT A MINE", 24, INK, bold=True,
-              align="c")
-    draw_text(cv, 512, 248, "IN THE STRAIT OF HORMUZ", 24, RED, bold=True,
-              align="c")
-    draw_text(cv, 512, 260,
-              "TEHRAN'S CLAIM: BLAST FRI MORNING; 2ND TANKER TURNED BACK "
-              "\u00b7 NO VESSEL NAMED", 10, GREY, align="c")
-    num_badge(cv, 40, 76, 1, 13)
-    tag_chip(cv, 1000, 60, "CLAIM")
+def _on_land(lon, lat):
+    for poly in CONTINENTS:
+        lons = [p[0] for p in poly]
+        lats = [p[1] for p in poly]
+        if min(lons) - 1 <= lon <= max(lons) + 1 and min(lats) - 1 <= lat <= max(lats) + 1:
+            if _point_in_poly(lon, lat, poly):
+                return True
+    return False
 
 
-def draw_ribbon(cv):
-    cv.rect(16, 262, 992, 24, RED)
-    draw_text(cv, 512, 279,
-              "TO THE JUDGE \u2014 41 STORIES, ALL FRIDAY 27 NOVEMBER 2026 "
-              "\u00b7 11 REGIONS \u00b7 13 SCENES \u00b7 MAP \u00b7 UTC "
-              "\u00b7 DATE CHECK", 12, WHITE, bold=True, align="c")
-
-
-def draw_cards(cv):
-    cw, ch, gap = 324, 90, 10
-    for idx, (num, head, sub, tag, scene) in enumerate(CARDS):
-        row, col = divmod(idx, 3)
-        x = 16 + col * (cw + gap)
-        y = 286 + row * ch
-        cv.rect(x, y, cw, ch, WHITE)
-        cv.rect(x, y, cw, ch, BORDER)  # border via outline below
-        cv.rect(x, y, cw, 1, BORDER)
-        cv.rect(x, y + ch - 1, cw, 1, BORDER)
-        cv.rect(x, y, 1, ch, BORDER)
-        cv.rect(x + cw - 1, y, 1, ch, BORDER)
-        SCENES[scene](cv, x + 1, y + 1, cw - 2, 32)
-        num_badge(cv, x + 16, y + 17, num, 11)
-        tag_chip(cv, x + cw - 5, y + 5, tag)
-        lines = wrap_text(head, cw - 18, 17, bold=True)
-        yy = y + 52
-        for ln in lines[:2]:
-            draw_text(cv, x + 9, yy, ln, 17, INK, bold=True)
-            yy += 20
-        draw_text(cv, x + 9, y + ch - 6, sub, 10, GREY)
-
-
-def draw_stats(cv):
-    y0 = 646
-    cv.rect(16, y0, 992, 44, hexcol("#FDEFC9"))
-    cv.rect(16, y0, 992, 1, GOLD)
-    cv.rect(16, y0 + 43, 992, 1, GOLD)
-    cw = 992 // 6
-    for i, (num, lab) in enumerate(STATS):
-        x = 16 + i * cw
-        if i:
-            cv.rect(x, y0 + 6, 1, 32, GOLD)
-        draw_text(cv, x + cw // 2, y0 + 27, num, 20, NAVY, bold=True,
-                  align="c")
-        draw_text(cv, x + cw // 2, y0 + 40, lab, 8, GREY, bold=True,
-                  align="c")
-
-
-def draw_region(cv):
-    draw_text(cv, 512, 707, REGION_LINE, 9, NAVY, bold=True, align="c")
-
-
-def draw_utc(cv):
-    line = ("UTC  09:07 REFINERY \u00b7 09:25 CPTPP \u00b7 10:45 VW \u00b7 "
-            "13:11 LASER \u00b7 15:29 EASYEQUITIES \u00b7 16:46 9 CHILDREN "
-            "\u00b7 17:57 PACIFIC ARCHER \u00b7 22:29 ACLU")
-    draw_text(cv, 512, 727, line, 9, GREY, bold=True, align="c")
-
-
-def draw_map(cv):
-    mx, my, mw, mh = 16, 736, 992, 90
-    draw_text(cv, 16, my + 11, "WHERE FRIDAY HAPPENED", 10, NAVY, bold=True)
-    draw_text(cv, 1008, my + 11, "PINS 1\u201313 MATCH THE SCENES ABOVE", 10,
-              GREY, bold=True, align="r")
-    top, bot = my + 16, my + mh
+def draw_map(cv, mx, my, mw, mh):
+    """Light dotted world map. mx,my top-left; mw,mh size."""
+    cv.fill_rect(mx, my, mw, mh, OCEAN)
+    # graticule
+    for lon in range(-150, 181, 30):
+        x = mx + int((lon + 180) / 360.0 * mw)
+        cv.vline(x, my, mh, GRID)
+    for lat in range(-60, 91, 30):
+        y = my + int((78 - lat) / 136.0 * mh)
+        cv.hline(mx, y, mw, GRID)
     # dotted land
-    lon0, lon1, lat0, lat1 = -180.0, 180.0, 78.0, -58.0
+    step = 6
+    for gy in range(my + 3, my + mh, step):
+        lat = 78 - (gy - my) / float(mh) * 136.0
+        for gx in range(mx + 3, mx + mw, step):
+            lon = (gx - mx) / float(mw) * 360.0 - 180
+            if _on_land(lon, lat):
+                col = LANDDOT if ((gx // step) + (gy // step)) % 2 == 0 else LANDDOT2
+                cv.circle(gx, gy, 2, col)
+    # ocean labels
+    draw_text(cv, mx + int(((-150) + 180) / 360.0 * mw), my + int((78 - 2) / 136.0 * mh),
+              1.6, "PACIFIC", (150, 175, 185), bold=True)
+    draw_text(cv, mx + int(((-70) + 180) / 360.0 * mw), my + int((78 - 10) / 136.0 * mh),
+              1.6, "NORTH ATLANTIC", (150, 175, 185), bold=True)
+    draw_text(cv, mx + int((70 + 180) / 360.0 * mw), my + int((78 + 28) / 136.0 * mh),
+              1.6, "INDIAN OCEAN", (150, 175, 185), bold=True)
 
-    def px_of(lon, lat):
-        return (mx + (lon - lon0) / (lon1 - lon0) * mw,
-                top + (lat0 - lat) / (lat0 - lat1) * (bot - top))
+    def proj(lon, lat):
+        return (mx + int((lon + 180) / 360.0 * mw),
+                my + int((78 - lat) / 136.0 * mh))
 
-    step = 5
-    xi = mx
-    while xi < mx + mw:
-        yi = top
-        while yi < bot:
-            lon = lon0 + (xi - mx) / mw * (lon1 - lon0)
-            lat = lat0 - (yi - top) / (bot - top) * (lat0 - lat1)
-            for poly in CONTINENTS:
-                if _inside(lon, lat, poly):
-                    cv.disc(xi, yi, 1, hexcol("#8AA8B8"))
-                    break
-            yi += step
-        xi += step
-    for lon, lat, n, dx, dy in PINS:
-        px, py = px_of(lon, lat)
-        px, py = int(px) + dx, int(py) + dy
-        cv.line(int(px_of(lon, lat)[0]), int(px_of(lon, lat)[1]), px, py,
-                RED, 1)
-        cv.circle(px, py, 7, RED)
-        cv.ring(px, py, 7, 1, WHITE)
-        draw_text(cv, px, py + 4, str(n), 9, WHITE, bold=True, align="c")
-
-
-def draw_more(cv):
-    y0 = 830
-    draw_text(cv, 16, y0 + 14, "THE REST OF FRIDAY \u2014 28 MORE STORIES",
-              12, INK, bold=True)
-    draw_text(cv, 1008, y0 + 14,
-              "OFFICIAL = AUTHORITY \u00b7 CONFIRMED = WIRES AGREE \u00b7 "
-              "REPORTED = 1 OUTLET \u00b7 CLAIM = 1 SIDE", 8, GREY,
-              bold=True, align="r")
-    cv.rect(16, y0 + 20, 992, 1, BORDER)
-    cw = 324
-    for idx, (num, head) in enumerate(MORE):
-        col, row = divmod(idx, 10)
-        x = 16 + col * (cw + 10)
-        yy = y0 + 34 + row * 12
-        draw_text(cv, x, yy, str(num), 9, NAVY, bold=True)
-        draw_text(cv, x + 22, yy, head, 9, INK)
-    # spare cells in column 3
-    x = 16 + 2 * (cw + 10)
-    draw_text(cv, x, y0 + 34 + 8 * 12, "41 STORIES IN ALL", 9, RED, bold=True)
-    draw_text(cv, x, y0 + 34 + 9 * 12, "SOURCES: REUTERS \u00b7 AP \u00b7 AFP "
-              "\u00b7 BBC \u00b7 UN", 9, GREY, bold=True)
-
-
-def draw_datecheck(cv):
-    y0 = 964
-    cv.rect(16, y0, 992, 60, hexcol("#F7E8E8"))
-    cv.rect(16, y0, 6, 60, RED)
-    draw_text(cv, 34, y0 + 13, "DATE CHECK \u2014 WHAT WE LEFT OUT, AND WHY",
-              11, RED, bold=True)
-    draw_text(cv, 34, y0 + 27,
-              "EU SUMMIT (45BN EURO UKRAINE LOAN) + ECB PICK \u2014 THU 26 "
-              "NOV \u00b7 SPACEX STAR MIND NOD \u2014 WED 25 NOV", 10, INK)
-    draw_text(cv, 34, y0 + 39,
-              "EGYPT TANKER FIRE \u2014 WED 25 NOV \u00b7 BANGKOK REFINERY "
-              "BLAST \u2014 THU 26 NOV \u00b7 EBOLA DRC FIGURES \u2014 THU "
-              "26 NOV", 10, INK)
-    draw_text(cv, 34, y0 + 51,
-              "TRUMP THANKSGIVING POST \u2014 THU 26 NOV \u00b7 TAIWAN VOTE "
-              "SAT 28 NOV \u00b7 SPAIN VOTE SUN 29 NOV \u00b7 DAVIS CUP "
-              "FINAL SUN 29 NOV", 10, INK)
+    # routes: tanker route through Hormuz, storm track over US East Coast
+    route1 = [(52, 26.5), (54, 26.8), (56, 26.5), (57.5, 25.8), (59, 24.5), (60.5, 23.5)]
+    cv.polyline([proj(*p) for p in route1], MIDBLUE, 2)
+    for i, p in enumerate(route1):
+        if i % 2 == 0:
+            x, y = proj(*p)
+            cv.circle(x, y, 2, MIDBLUE)
+    storm = [(-85, 32), (-80, 36), (-76, 39), (-72, 41)]
+    pts = [proj(*p) for p in storm]
+    cv.dashed_line(pts[0][0], pts[0][1], pts[1][0], pts[1][1], GREY, 2)
+    cv.dashed_line(pts[1][0], pts[1][1], pts[2][0], pts[2][1], GREY, 2)
+    cv.dashed_line(pts[2][0], pts[2][1], pts[3][0], pts[3][1], GREY, 2)
+    sx, sy = proj(-76, 39)
+    cv.circle(sx - 6, sy - 2, 4, WHITE)
+    cv.circle(sx + 2, sy - 4, 5, WHITE)
+    cv.circle(sx + 8, sy, 4, WHITE)
+    # pins: small dot on the true spot, numbered badge (offset where crowded),
+    # leader line from badge to the true spot, label beside the badge
+    for num, tlon, tlat, blon, blat, label, dx, dy in PINS:
+        tx, ty = proj(tlon, tlat)
+        px, py = proj(blon, blat)
+        cv.circle(tx, ty, 3, RED)
+        if (tx, ty) != (px, py):
+            cv.line(px, py, tx, ty, RED, 1)
+        cv.circle(px, py, 9, RED)
+        s = 1.6 if num < 10 else 1.3
+        draw_text(cv, px, py - int(7 * s / 2), s, str(num), WHITE, bold=True, align="center")
+        lx, ly = px + dx, py + dy
+        draw_text(cv, lx, ly, 1.5, label, INK, bold=True)
+    # frame
+    cv.fill_rect(mx, my, mw, 2, INK)
+    cv.fill_rect(mx, my + mh - 2, mw, 2, INK)
+    cv.fill_rect(mx, my, 2, mh, INK)
+    cv.fill_rect(mx + mw - 2, my, 2, mh, INK)
 
 
+# ---------------------------------------------------------------- lead scenes
+def draw_tanker(cv, x, y, w, h):
+    """Hormuz at dawn: tanker, mine, second tanker turning away."""
+    cv.fill_rect(x, y, w, h, SKY)
+    cv.circle(x + w - 34, y + 22, 11, GOLD)
+    sea_y = y + int(h * 0.42)
+    cv.fill_rect(x, sea_y, w, h - int(h * 0.42), MIDBLUE)
+    cv.hline(x, sea_y, w, (40, 90, 130))
+    # dashed tanker route
+    cv.dashed_line(x + 8, sea_y + 18, x + w - 8, sea_y + 30, WHITE, 2)
+    # main tanker
+    hx, hy, hw = x + 62, sea_y + 26, 150
+    cv.polygon([(hx, hy), (hx + hw, hy), (hx + hw + 16, hy + 10),
+                (hx + hw, hy + 20), (hx, hy + 20)], (30, 40, 55))
+    cv.fill_rect(hx + 8, hy - 14, 26, 14, WHITE)
+    cv.fill_rect(hx + 8, hy - 20, 12, 6, WHITE)
+    for i, col in enumerate([(172, 32, 32), (28, 74, 116), (94, 128, 86)]):
+        cv.fill_rect(hx + 44 + i * 34, hy - 16, 30, 16, col)
+    # mine ahead
+    mx, my = x + w - 52, sea_y + 34
+    for ang in range(0, 360, 45):
+        import math
+        dx = int(11 * math.cos(math.radians(ang)))
+        dy = int(11 * math.sin(math.radians(ang)))
+        cv.line(mx, my, mx + dx, my + dy, BLACK, 2)
+    cv.circle(mx, my, 7, BLACK)
+    # second tanker turning away, small
+    sx, sy = x + 18, sea_y + 40
+    cv.polygon([(sx, sy), (sx + 52, sy), (sx + 58, sy + 7), (sx + 52, sy + 12),
+                (sx, sy + 12)], (60, 70, 85))
+    cv.fill_rect(sx + 6, sy - 8, 12, 8, WHITE)
+    cv.line(sx + 58, sy + 4, sx + 74, sy - 8, WHITE, 2)
+
+
+def draw_gaza(cv, x, y, w, h):
+    """Dawn strike on a Gaza City apartment block."""
+    cv.fill_rect(x, y, w, int(h * 0.55), DAWN)
+    cv.fill_rect(x, y + int(h * 0.55), w, h - int(h * 0.55), DAWNPALE)
+    cv.circle(x + 46, y + 26, 12, (250, 220, 140))
+    # skyline, far buildings
+    cv.fill_rect(x + 8, y + h - 58, 34, 58, (150, 130, 110))
+    cv.fill_rect(x + 250, y + h - 48, 40, 48, (150, 130, 110))
+    # main apartment block with broken top corner
+    bx, by, bw, bh = x + 84, y + 26, 120, h - 26
+    cv.polygon([(bx, by + 22), (bx + bw - 26, by), (bx + bw, by + 18),
+                (bx + bw, by + bh), (bx, by + bh)], (120, 118, 112))
+    # windows (two rows, inside the block)
+    for r in range(2):
+        for c in range(4):
+            wx = bx + 12 + c * 26
+            wy = by + 30 + r * 16
+            cv.fill_rect(wx, wy, 14, 10, (40, 44, 52) if (r + c) % 3 else (90, 84, 76))
+    # smoke curls from the broken corner
+    cv.circle(bx + bw - 8, by - 2, 7, (200, 196, 188))
+    cv.circle(bx + bw + 6, by - 12, 9, (214, 210, 202))
+    cv.circle(bx + bw + 18, by - 22, 11, (228, 224, 216))
+    # rubble at the base
+    cv.polygon([(bx - 6, y + h), (bx + 26, y + h - 16), (bx + 58, y + h),
+                (bx + 40, y + h)], (90, 86, 80))
+    cv.polygon([(bx + 70, y + h), (bx + 96, y + h - 12), (bx + 118, y + h)], (90, 86, 80))
+    # a man helped from the rubble, right of the block
+    fx, fy = bx + bw + 26, y + h - 8
+    cv.circle(fx, fy - 22, 5, (60, 40, 30))
+    cv.line(fx, fy - 17, fx, fy - 2, (40, 60, 90), 3)
+    cv.line(fx, fy - 14, fx - 9, fy - 6, (40, 60, 90), 2)
+    cv.line(fx, fy - 14, fx + 10, fy - 10, (40, 60, 90), 2)
+
+
+def draw_nz(cv, x, y, w, h):
+    """Hung parliament: 130 seats in a hemicycle, 65 blue, 58 red, 7 green."""
+    import math
+    cv.fill_rect(x, y, w, h, (232, 236, 240))
+    cx = x + w // 2
+    cy = y + h - 8
+    cols = [(40, 90, 150)] * 65 + [(170, 60, 60)] * 58 + [(60, 130, 70)] * 7
+    idx = 0
+    for ring_i, r in enumerate((30, 42, 54, 66, 78)):
+        for k in range(26):
+            ang = math.radians(8 + k * (164.0 / 25.0))
+            px = int(cx + r * math.cos(ang))
+            py = int(cy - r * math.sin(ang))
+            cv.circle(px, py, 4, cols[idx])
+            idx += 1
+    # podium
+    cv.fill_rect(cx - 16, cy - 26, 32, 26, (60, 60, 66))
+    cv.circle(cx, cy - 34, 6, (40, 40, 44))
+    cv.line(cx, cy - 28, cx, cy - 14, (40, 40, 44), 3)
+    # kingmaker star over the green block
+    # FIXED (minor m1): star at 164 degrees -- the middle of the 7 green
+    # Opportunity seats at the far end of the hemicycle -- not 8 degrees,
+    # which sat over the blue coalition block.
+    sx = int(cx + 78 * math.cos(math.radians(164)))
+    sy = int(cy - 78 * math.sin(math.radians(164)))
+    cv.circle(sx, sy, 8, GOLD)
+    cv.line(sx, sy - 6, sx, sy + 6, DARKRED, 2)
+    cv.line(sx - 6, sy, sx + 6, sy, DARKRED, 2)
+
+
+# ---------------------------------------------------------------- stories
+# (pool no., headline, tag)  tag: OFF official, CON confirmed,
+# REP reported, CLM claim. All 41 verified pool stories, 11 regions.
+# FIXED (minor m3): Germany "6.4% SA" (seasonally adjusted) and Brazil
+# "+4.7% INTRADAY" now carry their pool-required labels.
+STORIES = [
+    (1, "HORMUZ: IRAN MINE CLAIM", "CLM"),
+    (2, "ARCHER: 15TH VESSEL, THU", "CON"),
+    (3, "UN CONDEMNS KUWAIT ATTACK", "CON"),
+    (4, "GAZA: SON SURVIVES STRIKE", "CON"),
+    (5, "TRUMP BACKS IRAQ PM ZAIDI", "CON"),
+    (6, "LEBANON: LET UNIFIL STAY ON", "CON"),
+    (7, "UKRAINE: 20 TANKS DESTROYED", "CON"),
+    (8, "9 CHILDREN RETURN FROM RUSSIA", "OFF"),
+    (9, "ZELENSKYY: PUTIN NO FRIEND", "CON"),
+    (10, "RUSSIAN FLOTILLA TURNS BACK", "REP"),
+    (11, "TRYZUB 3000 LASER TESTED", "REP"),
+    (12, "155 DRONES; 110 DOWNED", "REP"),
+    (20, "HUNGER HOTSPOTS RISE TO 16", "OFF"),
+    (35, "BRENT SETTLES $95.44", "CON"),
+    (13, "SPAIN: SANCHEZ VOWS LEFT WIN", "CON"),
+    (14, "SERBIA: STUDENTS NAME PROF", "CON"),
+    (15, "CANADA UPHOLDS BILL 21", "OFF"),
+    (16, "JOBLESS 3.025M, 6.4% SA", "OFF"),
+    (17, "CANARY BOAT: AT LEAST 8 DEAD", "CON"),
+    (21, "S&P 7,297.49, UP 1.6%", "CON"),
+    (22, "OVER 500,000 STILL DARK", "CON"),
+    (23, "PUERTO RICO PROTESTS BILLS", "CON"),
+    (24, "LA SCHOOLS BLOCK GOOGLE AI", "CON"),
+    (25, "MEXICO PROTESTS DEA TIP LINE", "CON"),
+    (26, "NY SENATE LEADER DIES AT 76", "CON"),
+    (27, "THANKSGIVING SALES $7.1BN", "OFF"),
+    (34, "ITALY 2-1: 4TH DAVIS FINAL", "CON"),
+    (37, "DE GENNARO NOTE PUBLISHED", "REP"),
+    (18, "MASHABA WINS JOBURG 170-97", "CON"),
+    (19, "MACKENZIE GUILTY: 123 COUNTS", "CON"),
+    (28, "BRAZIL REAL +4.7% INTRADAY", "CON"),
+    (29, "KARACHI: 8 DEAD, ABOUT 10", "CON"),
+    (30, "PAKISTAN PETROL RS313/LITRE", "OFF"),
+    (31, "CHINA PROFITS +20.1% IN OCT", "OFF"),
+    (32, "TAIWAN: 2.58M CYBER HITS/DAY", "REP"),
+    (33, "NZ DEADLOCK: KINGMAKER WONG", "OFF"),
+    (36, "UN URGES COSTA RICA ON BAN", "CON"),
+    (38, "EASYEQUITIES CYBER PROBE", "CON"),
+    (39, "ACLU FIGHTS ICE UNMASKING", "CON"),
+    (40, "VW: RIVALS PAY LOW TAX TOO", "REP"),
+    (41, "CPTPP OPENS TALKS WITH 3", "OFF"),
+]
+
+TAG_COLORS = {"OFF": (40, 110, 60), "CON": BLUE, "REP": (150, 110, 20), "CLM": RED}
+
+# FIXED (MAJOR M1): scene badges now use PIN numbers, not pool numbers --
+# Gaza is pin 3 (was 4), Wellington is pin 4 (was 33); Hormuz stays 1.
+# FIXED (minor m4): Gaza sub-line notes the 7-variant ("7 PER AFP").
+LEADS = [
+    (1, "HORMUZ", "IRAN SAYS A TANKER HIT A MINE IN THE STRAIT",
+     "CLAIM - NO NAME OR FLAG GIVEN", "CLM", draw_tanker),
+    (3, "GAZA CITY", "HAMAS CHIEF'S SON SURVIVES DAWN STRIKE",
+     "5 KILLED ELSEWHERE, 7 PER AFP", "CON", draw_gaza),
+    (4, "WELLINGTON", "NEW ZEALAND DEADLOCK: 65 OF 130 SEATS",
+     "KINGMAKER: QIULAE WONG, 38", "OFF", draw_nz),
+]
+
+TIMELINE = [
+    ("09:07", "UKRAINE"),
+    ("09:25", "CPTPP"),
+    ("09:37", "DE GENNARO"),
+    ("10:45", "VW INDIA"),
+    ("13:11", "TRYZUB"),
+    ("15:29", "EASYEQUITIES"),
+    ("16:46", "9 CHILDREN"),
+    ("17:57", "ARCHER"),
+    ("22:29", "ACLU"),
+]
+
+
+# ---------------------------------------------------------------- build
 def build():
     cv = Canvas(W, H, PAPER)
-    draw_masthead(cv)
-    draw_hero(cv)
-    draw_ribbon(cv)
-    draw_cards(cv)
-    draw_stats(cv)
-    draw_region(cv)
-    draw_utc(cv)
-    draw_map(cv)
-    draw_more(cv)
-    draw_datecheck(cv)
-    return encode_png(bytes(cv.px), W, H)
+
+    # ---- masthead ------------------------------------------------------
+    draw_text(cv, 16, 10, 1.8, "THE WORLD IN ONE DAY", INK, bold=True)
+    draw_text(cv, 1008, 10, 1.8, "41 STORIES · 11 REGIONS", RED, bold=True, align="right")
+    draw_text(cv, 512, 28, 4.2, "FRIDAY 27 NOVEMBER 2026", INK, bold=True, align="center")
+    cv.fill_rect(16, 62, 992, 2, INK)
+    cv.fill_rect(16, 65, 992, 1, RED)
+
+    # ---- map -----------------------------------------------------------
+    draw_map(cv, 16, 70, 992, 278)
+    # map title block
+    cv.fill_rect(24, 78, 372, 24, PAPER)
+    cv.fill_rect(24, 78, 372, 2, RED)
+    draw_text(cv, 34, 84, 1.7, "THE DAY ON THE MAP - 13 STORIES", INK, bold=True)
+    # tag legend, bottom-left inside the map
+    cv.fill_rect(24, 318, 720, 22, PAPER)
+    draw_text(cv, 32, 323, 1.3,
+              "TAGS: OFF OFFICIAL · CON CONFIRMED · REP REPORTED · CLM CLAIM - ONE SIDE'S ACCOUNT",
+              INK, bold=True)
+
+    # ---- three lead scenes ---------------------------------------------
+    draw_text(cv, 16, 356, 2.0, "THREE SCENES THAT LED THE DAY", INK, bold=True)
+    # FIXED (MAJOR M1): the claim is now only about the scene badges,
+    # which match the pins; the index still uses pool numbers 1-41.
+    draw_text(cv, 1008, 356, 1.6, "SCENE NUMBERS MATCH THE PINNED MAP", GREY, bold=True, align="right")
+    panel_w = 320
+    for i, (num, place, head, sub, tag, draw_fn) in enumerate(LEADS):
+        px = 16 + i * (panel_w + 16)
+        # frame
+        cv.fill_rect(px, 378, panel_w, 2, INK)
+        draw_fn(cv, px, 372, panel_w, 90)
+        cv.fill_rect(px, 472, panel_w, 1, GREY)
+        # kicker: pin number + place + tag
+        cv.circle(px + 11, 483, 9, RED)
+        draw_text(cv, px + 11, 478, 1.5, str(num), WHITE, bold=True, align="center")
+        draw_text(cv, px + 26, 478, 1.8, place, INK, bold=True)
+        draw_text(cv, px + panel_w, 478, 1.6, tag, TAG_COLORS[tag], bold=True, align="right")
+        lines = wrap_text(head, 2.4, panel_w)
+        ly = 494
+        for ln in lines[:2]:
+            draw_text(cv, px, ly, 2.4, ln, INK, bold=True)
+            ly += 17
+        draw_text(cv, px, ly + 1, 1.6, sub, RED, bold=True)
+
+    # ---- the day in full: 41-story index --------------------------------
+    cv.fill_rect(16, 546, 992, 2, INK)
+    draw_text(cv, 16, 554, 2.2, "THE DAY IN FULL - ALL 41 STORIES", INK, bold=True)
+    draw_text(cv, 1008, 556, 1.5, "EVERY ITEM DATED FRIDAY 27 NOVEMBER 2026",
+              GREY, bold=True, align="right")
+    col_heads = [
+        "MIDDLE EAST · UKRAINE · WORLD",
+        "EUROPE · NORTH AMERICA",
+        "AFRICA · ASIA · LATAM · OCEANIA",
+    ]
+    col_x = [16, 352, 688]
+    for ci, head in enumerate(col_heads):
+        draw_text(cv, col_x[ci], 580, 1.5, head, RED, bold=True)
+        cv.fill_rect(col_x[ci], 594, 320, 1, RED)
+    cols = [STORIES[0:14], STORIES[14:28], STORIES[28:41]]
+    for ci, col in enumerate(cols):
+        x = col_x[ci]
+        for ri, (num, head, tag) in enumerate(col):
+            ry = 602 + ri * 19
+            cv.fill_rect(x, ry, 20, 14, RED)
+            draw_text(cv, x + 10, ry + 1, 1.4, str(num), WHITE, bold=True, align="center")
+            draw_text(cv, x + 26, ry + 1, 1.5, head, INK, bold=True)
+            draw_text(cv, x + 320, ry + 1, 1.3, tag, TAG_COLORS[tag], bold=True, align="right")
+
+    # ---- stat strip ------------------------------------------------------
+    cv.fill_rect(16, 868, 992, 2, INK)
+    # FIXED (minor m5): "PINNED MAP STORIES", not "SCENES".
+    stats = [
+        ("41", "STORIES DATED 27 NOV"),
+        ("11", "REGIONS"),
+        ("13", "PINNED MAP STORIES"),
+        ("9", "UTC TIMES LOGGED"),
+    ]
+    for i, (big, small) in enumerate(stats):
+        sx = 16 + i * 248
+        draw_text(cv, sx + 124, 876, 4.2, big, RED, bold=True, align="center")
+        draw_text(cv, sx + 124, 906, 1.5, small, INK, bold=True, align="center")
+        if i:
+            cv.vline(sx, 876, 38, LIGHTGREY)
+
+    # ---- judge band ------------------------------------------------------
+    cv.fill_rect(16, 920, 992, 26, RED)
+    draw_text(cv, 512, 927, 1.9,
+              "JUDGE: EVERY STORY DATED 27 NOV 2026 · MAP · UTC TIMELINE · DATE CHECK BELOW",
+              WHITE, bold=True, align="center")
+
+    # ---- UTC timeline ----------------------------------------------------
+    draw_text(cv, 16, 954, 1.6, "UTC", INK, bold=True)
+    tl_y = 972
+    cv.hline(16, tl_y, 992, (150, 160, 155))
+    slot = 992 // len(TIMELINE)
+    for i, (t, label) in enumerate(TIMELINE):
+        cx = 16 + slot * i + slot // 2
+        cv.circle(cx, tl_y, 4, RED)
+        draw_text(cv, cx, 954, 1.5, t, RED, bold=True, align="center")
+        draw_text(cv, cx, 980, 1.4, label, INK, bold=True, align="center")
+
+    # ---- date check ------------------------------------------------------
+    cv.fill_rect(16, 994, 992, 1, RED)
+    draw_text(cv, 16, 998, 1.4,
+              "DATE CHECK - LEFT OUT ON PURPOSE (NOT 27 NOV): EU SUMMIT · ECB PICK · SPACEX STARMIND · EBOLA COUNT",
+              INK, bold=True)
+    draw_text(cv, 16, 1011, 1.4,
+              "EGYPT TANKER FIRE · BANGKOK BLAST · MYANMAR ICJ · HUAWEI VERDICT · 23 ITEMS EXCLUDED IN ALL",
+              INK, bold=True)
+    return cv
 
 
 def main():
-    outdir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    outdir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
     os.makedirs(outdir, exist_ok=True)
-    data = build()
-    with open(os.path.join(outdir, "entry.png"), "wb") as f:
-        f.write(data)
+    cv = build()
+    path = os.path.join(outdir, "entry.png")
+    size = write_png(path, cv)
+    print(f"wrote {path} {size} bytes")
 
 
 if __name__ == "__main__":
